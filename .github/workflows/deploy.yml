@@ -41,6 +41,8 @@ jobs:
             --exclude ".git/" \
             --exclude ".github/" \
             --exclude ".env" \
+            --exclude "node_modules/" \
+            --exclude "data/" \
             --exclude ".DS_Store" \
             -e "ssh -i ~/.ssh/deploy_key -p ${SSH_PORT:-22} -o StrictHostKeyChecking=no" \
             ./ "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/"
