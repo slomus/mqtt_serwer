@@ -10,6 +10,7 @@ const mqttPassword = process.env.MQTT_PASSWORD || undefined;
 const topicsEnv = process.env.MQTT_TOPICS || 'ogrod/#';
 const clientIdPrefix = process.env.CLIENT_ID_PREFIX || 'ingester';
 const dbPath = process.env.DB_PATH || './data/messages.db';
+const defaultSensorId = process.env.DEFAULT_SENSOR_ID || 'unknown';
 
 const clientId = `${clientIdPrefix}_${Math.random().toString(16).slice(2)}`;
 
@@ -32,9 +33,33 @@ db.exec(`
     ts INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_messages_topic_ts ON messages(topic, ts);
+  
+  CREATE TABLE IF NOT EXISTS device_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sensor_id TEXT,
+    topic TEXT NOT NULL,
+    message TEXT,
+    ts INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_device_logs_sensor_ts ON device_logs(sensor_id, ts);
+
+  CREATE TABLE IF NOT EXISTS metrics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sensor_id TEXT,
+    metric TEXT NOT NULL,
+    value TEXT,
+    ts INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_metrics_sensor_metric_ts ON metrics(sensor_id, metric, ts);
 `);
 const insertMessage = db.prepare(
   'INSERT INTO messages (topic, payload, qos, retain, ts) VALUES (?, ?, ?, ?, ?)'
+);
+const insertDeviceLog = db.prepare(
+  'INSERT INTO device_logs (sensor_id, topic, message, ts) VALUES (?, ?, ?, ?)'
+);
+const insertMetric = db.prepare(
+  'INSERT INTO metrics (sensor_id, metric, value, ts) VALUES (?, ?, ?, ?)'
 );
 
 // Connect MQTT
@@ -83,6 +108,45 @@ client.on('message', (topic, payloadBuffer, packet) => {
   }
 
   console.log(`[msg] ${new Date(ts).toISOString()} topic=${topic} qos=${qos} retain=${retain} payload=${payload}`);
+
+  // Domain-specific handling for convenience and better PM2 visibility
+  try {
+    if (topic === 'ogrod/system/log') {
+      insertDeviceLog.run(defaultSensorId, topic, payload, ts);
+      console.log(`[device-log][${defaultSensorId}] ${payload}`);
+      return;
+    }
+
+    if (topic === 'ogrod/czujnik/wilgotnosc') {
+      const value = Number.parseInt(payload, 10);
+      if (!Number.isNaN(value)) {
+        insertMetric.run(defaultSensorId, 'wilgotnosc', String(value), ts);
+        console.log(`[reading][wilgotnosc] ${value}`);
+      } else {
+        console.warn(`[reading][wilgotnosc] non-numeric payload: ${payload}`);
+      }
+      return;
+    }
+
+    if (topic === 'ogrod/czujnik/bateria') {
+      const value = Number.parseInt(payload, 10);
+      if (!Number.isNaN(value)) {
+        insertMetric.run(defaultSensorId, 'bateria_mV', String(value), ts);
+        console.log(`[reading][bateria] ${value} mV`);
+      } else {
+        console.warn(`[reading][bateria] non-numeric payload: ${payload}`);
+      }
+      return;
+    }
+
+    if (topic === 'ogrod/zawor/stan') {
+      insertMetric.run(defaultSensorId, 'zawor_stan', payload, ts);
+      console.log(`[valve] state=${payload}`);
+      return;
+    }
+  } catch (e) {
+    console.error('[db] domain insert error:', e);
+  }
 });
 
 process.on('SIGINT', () => {
