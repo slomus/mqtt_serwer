@@ -47,8 +47,18 @@ jobs:
             exit 1
           fi
           mkdir -p ~/.ssh
-          printf '%s' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          if echo "$SSH_PRIVATE_KEY" | grep -q "BEGIN \(OPENSSH\|RSA\) PRIVATE KEY"; then
+            printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          else
+            echo "$SSH_PRIVATE_KEY" | sed 's/\\n/\n/g' | tr -d '\r' > ~/.ssh/deploy_key
+          fi
           chmod 600 ~/.ssh/deploy_key
+          if ! ssh-keygen -y -f ~/.ssh/deploy_key >/dev/null 2>&1; then
+            echo "SSH_PRIVATE_KEY appears invalid or is in an unsupported format."
+            echo "Tip: paste the full multi-line private key (including BEGIN/END lines) into the secret,"
+            echo "or store it as a single line with literal \\n and this workflow will convert it."
+            exit 1
+          fi
 
       - name: Ensure remote deploy directory exists
         env:
