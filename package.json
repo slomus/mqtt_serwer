@@ -1,0 +1,17 @@
+{
+  "name": "mqtt_serwer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prosty serwis MQTT zapisujący wiadomości do SQLite",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^9.4.1",
+    "dotenv": "^16.4.5",
+    "mqtt": "^5.10.1"
+  }
+}

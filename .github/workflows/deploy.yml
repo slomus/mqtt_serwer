@@ -40,9 +40,32 @@ jobs:
           rsync -az --delete \
             --exclude ".git/" \
             --exclude ".github/" \
+            --exclude ".env" \
             --exclude ".DS_Store" \
             -e "ssh -i ~/.ssh/deploy_key -p ${SSH_PORT:-22} -o StrictHostKeyChecking=no" \
             ./ "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/"
+
+      - name: Upload .env from secret
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ENV_FILE:-}" ]; then
+            TMP_ENV="$(mktemp)"
+            # Obsługa zarówno surowych nowych linii jak i wariantu z literami \n
+            if echo "$ENV_FILE" | grep -q "=\|:"; then
+              # prawdopodobnie czysty plik .env
+              printf '%s\n' "$ENV_FILE" | tr -d '\r' > "$TMP_ENV"
+            else
+              # prawdopodobnie \n-escaped
+              echo "$ENV_FILE" | sed 's/\\n/\n/g' | tr -d '\r' > "$TMP_ENV"
+            fi
+            scp -i ~/.ssh/deploy_key -P "${SSH_PORT:-22}" -o StrictHostKeyChecking=no "$TMP_ENV" "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/.env"
+            rm -f "$TMP_ENV"
+            echo ".env uploaded to remote server"
+          else
+            echo "ENV_FILE not set; skipping .env upload."
+          fi
 
       - name: (Optional) Post-deploy command
         run: |
