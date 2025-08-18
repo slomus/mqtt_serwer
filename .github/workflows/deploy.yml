@@ -1,0 +1,71 @@
+name: Deploy via SSH (rsync)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start ssh-agent and add private key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Add remote host to known_hosts
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -p "${SSH_PORT:-22}" -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Ensure remote deploy directory exists
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          ssh -p "${SSH_PORT:-22}" "${SSH_USER}@${SSH_HOST}" "mkdir -p \"${DEPLOY_PATH}\""
+
+      - name: Deploy repository via rsync
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          RSYNC_EXCLUDES: ${{ secrets.RSYNC_EXCLUDES }}
+        run: |
+          set -euo pipefail
+          RSYNC_EXCLUDES_VALUE="${RSYNC_EXCLUDES:-.git/,.github/,.DS_Store}"
+          IFS=',' read -r -a EXCLUDES <<< "$RSYNC_EXCLUDES_VALUE"
+          RSYNC_ARGS=( -az --delete )
+          for PATTERN in "${EXCLUDES[@]}"; do
+            RSYNC_ARGS+=( "--exclude=${PATTERN}" )
+          done
+          rsync "${RSYNC_ARGS[@]}" -e "ssh -p ${SSH_PORT:-22}" ./ "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/"
+
+      - name: (Optional) Post-deploy command
+        if: ${{ success() && secrets.POST_DEPLOY_CMD != '' }}
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          POST_DEPLOY_CMD: ${{ secrets.POST_DEPLOY_CMD }}
+        run: |
+          ssh -p "${SSH_PORT:-22}" "${SSH_USER}@${SSH_HOST}" "cd \"${DEPLOY_PATH}\" && ${POST_DEPLOY_CMD}"
+
+
