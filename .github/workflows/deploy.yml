@@ -17,19 +17,38 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Start ssh-agent and add private key
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
-
-      - name: Add remote host to known_hosts
+      - name: Validate required secrets
         env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
+          set -euo pipefail
+          missing=0
+          for var in SSH_PRIVATE_KEY SSH_HOST SSH_USER DEPLOY_PATH; do
+            if [ -z "${!var:-}" ]; then
+              echo "Missing secret: $var"
+              missing=1
+            fi
+          done
+          if [ "$missing" -eq 1 ]; then
+            echo "Configure the missing secrets in Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+
+      - name: Prepare SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SSH_PRIVATE_KEY:-}" ]; then
+            echo "SSH_PRIVATE_KEY is empty. Configure it in repo Settings → Secrets and variables → Actions."
+            exit 1
+          fi
           mkdir -p ~/.ssh
-          ssh-keyscan -p "${SSH_PORT:-22}" -H "$SSH_HOST" >> ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
+          printf '%s' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
 
       - name: Ensure remote deploy directory exists
         env:
@@ -38,24 +57,22 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
-          ssh -p "${SSH_PORT:-22}" "${SSH_USER}@${SSH_HOST}" "mkdir -p \"${DEPLOY_PATH}\""
+          ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" "mkdir -p \"${DEPLOY_PATH}\""
 
-      - name: Deploy repository via rsync
+      - name: Deploy via rsync
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PORT: ${{ secrets.SSH_PORT }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-          RSYNC_EXCLUDES: ${{ secrets.RSYNC_EXCLUDES }}
         run: |
           set -euo pipefail
-          RSYNC_EXCLUDES_VALUE="${RSYNC_EXCLUDES:-.git/,.github/,.DS_Store}"
-          IFS=',' read -r -a EXCLUDES <<< "$RSYNC_EXCLUDES_VALUE"
-          RSYNC_ARGS=( -az --delete )
-          for PATTERN in "${EXCLUDES[@]}"; do
-            RSYNC_ARGS+=( "--exclude=${PATTERN}" )
-          done
-          rsync "${RSYNC_ARGS[@]}" -e "ssh -p ${SSH_PORT:-22}" ./ "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/"
+          rsync -az --delete \
+            --exclude ".git/" \
+            --exclude ".github/" \
+            --exclude ".DS_Store" \
+            -e "ssh -i ~/.ssh/deploy_key -p ${SSH_PORT:-22} -o StrictHostKeyChecking=no" \
+            ./ "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/"
 
       - name: (Optional) Post-deploy command
         env:
@@ -66,7 +83,7 @@ jobs:
           POST_DEPLOY_CMD: ${{ secrets.POST_DEPLOY_CMD }}
         run: |
           if [ -n "${POST_DEPLOY_CMD:-}" ]; then
-            ssh -p "${SSH_PORT:-22}" "${SSH_USER}@${SSH_HOST}" "cd \"${DEPLOY_PATH}\" && ${POST_DEPLOY_CMD}"
+            ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" "cd \"${DEPLOY_PATH}\" && ${POST_DEPLOY_CMD}"
           else
             echo "POST_DEPLOY_CMD not set; skipping post-deploy step."
           fi
