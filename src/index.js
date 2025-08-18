@@ -51,6 +51,18 @@ db.exec(`
     ts INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_metrics_sensor_metric_ts ON metrics(sensor_id, metric, ts);
+
+  CREATE TABLE IF NOT EXISTS readings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sensor_id TEXT,
+    moisture INTEGER,
+    battery_mV INTEGER,
+    rssi INTEGER,
+    snr INTEGER,
+    valve_state TEXT,
+    ts INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_readings_sensor_ts ON readings(sensor_id, ts);
 `);
 const insertMessage = db.prepare(
   'INSERT INTO messages (topic, payload, qos, retain, ts) VALUES (?, ?, ?, ?, ?)'
@@ -60,6 +72,9 @@ const insertDeviceLog = db.prepare(
 );
 const insertMetric = db.prepare(
   'INSERT INTO metrics (sensor_id, metric, value, ts) VALUES (?, ?, ?, ?)'
+);
+const insertReading = db.prepare(
+  'INSERT INTO readings (sensor_id, moisture, battery_mV, rssi, snr, valve_state, ts) VALUES (?, ?, ?, ?, ?, ?, ?)'
 );
 
 // Connect MQTT
@@ -111,6 +126,39 @@ client.on('message', (topic, payloadBuffer, packet) => {
 
   // Domain-specific handling for convenience and better PM2 visibility
   try {
+    if (topic === 'ogrod/czujnik/odczyt') {
+      let obj;
+      try {
+        obj = JSON.parse(payload || '{}');
+      } catch (e) {
+        console.warn('[reading] invalid JSON payload:', payload);
+        return;
+      }
+
+      const sensorId = obj?.id || defaultSensorId;
+      const moisture = Number.isFinite(Number(obj?.moisture)) ? Number(obj.moisture) : null;
+      const battery = Number.isFinite(Number(obj?.battery)) ? Number(obj.battery) : null;
+      const rssi = Number.isFinite(Number(obj?.rssi)) ? Number(obj.rssi) : null;
+      const snr = Number.isFinite(Number(obj?.snr)) ? Number(obj.snr) : null;
+      const valve = typeof obj?.valve === 'string' ? obj.valve : (obj?.valve ? 'OTWARTY' : 'ZAMKNIETY');
+
+      insertReading.run(
+        sensorId,
+        moisture,
+        battery,
+        rssi,
+        snr,
+        valve,
+        ts,
+      );
+
+      if (moisture !== null) insertMetric.run(sensorId, 'wilgotnosc', String(moisture), ts);
+      if (battery !== null) insertMetric.run(sensorId, 'bateria_mV', String(battery), ts);
+      if (valve) insertMetric.run(sensorId, 'zawor_stan', valve, ts);
+
+      console.log(`[reading][${sensorId}] wilgotnosc=${moisture} bateria=${battery}mV rssi=${rssi} snr=${snr} zawor=${valve}`);
+      return;
+    }
     if (topic === 'ogrod/system/log') {
       insertDeviceLog.run(defaultSensorId, topic, payload, ts);
       console.log(`[device-log][${defaultSensorId}] ${payload}`);
