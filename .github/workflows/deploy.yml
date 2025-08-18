@@ -6,46 +6,25 @@ on:
       - main
   workflow_dispatch:
 
-concurrency:
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_PORT: ${{ secrets.SSH_PORT }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      POST_DEPLOY_CMD: ${{ secrets.POST_DEPLOY_CMD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Validate required secrets
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-        run: |
-          set -euo pipefail
-          missing=0
-          for var in SSH_PRIVATE_KEY SSH_HOST SSH_USER DEPLOY_PATH; do
-            if [ -z "${!var:-}" ]; then
-              echo "Missing secret: $var"
-              missing=1
-            fi
-          done
-          if [ "$missing" -eq 1 ]; then
-            echo "Configure the missing secrets in Settings → Secrets and variables → Actions."
-            exit 1
-          fi
 
       - name: Prepare SSH key
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${SSH_PRIVATE_KEY:-}" ]; then
-            echo "SSH_PRIVATE_KEY is empty. Configure it in repo Settings → Secrets and variables → Actions."
-            exit 1
-          fi
+          [ -n "${SSH_PRIVATE_KEY:-}" ] || { echo "SSH_PRIVATE_KEY is empty"; exit 1; }
           mkdir -p ~/.ssh
           if echo "$SSH_PRIVATE_KEY" | grep -q "BEGIN \(OPENSSH\|RSA\) PRIVATE KEY"; then
             printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
@@ -53,30 +32,11 @@ jobs:
             echo "$SSH_PRIVATE_KEY" | sed 's/\\n/\n/g' | tr -d '\r' > ~/.ssh/deploy_key
           fi
           chmod 600 ~/.ssh/deploy_key
-          if ! ssh-keygen -y -f ~/.ssh/deploy_key >/dev/null 2>&1; then
-            echo "SSH_PRIVATE_KEY appears invalid or is in an unsupported format."
-            echo "Tip: paste the full multi-line private key (including BEGIN/END lines) into the secret,"
-            echo "or store it as a single line with literal \\n and this workflow will convert it."
-            exit 1
-          fi
-
-      - name: Ensure remote deploy directory exists
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-        run: |
-          ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" "mkdir -p \"${DEPLOY_PATH}\""
 
       - name: Deploy via rsync
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
           set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" "mkdir -p \"${DEPLOY_PATH}\""
           rsync -az --delete \
             --exclude ".git/" \
             --exclude ".github/" \
@@ -85,12 +45,6 @@ jobs:
             ./ "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/"
 
       - name: (Optional) Post-deploy command
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-          POST_DEPLOY_CMD: ${{ secrets.POST_DEPLOY_CMD }}
         run: |
           if [ -n "${POST_DEPLOY_CMD:-}" ]; then
             ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" "cd \"${DEPLOY_PATH}\" && ${POST_DEPLOY_CMD}"
