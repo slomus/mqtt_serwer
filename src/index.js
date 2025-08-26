@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { connect } from 'mqtt';
 import Database from 'better-sqlite3';
+import './web.js'; // Start web server
 
 const mqttUrl = process.env.MQTT_URL || 'mqtt://localhost:1883';
 const mqttUsername = process.env.MQTT_USERNAME || undefined;
